@@ -1,0 +1,101 @@
+name: Performance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '0 9 * * 1' # segunda, 06:00 BRT: perfil de carga
+  workflow_dispatch:
+    inputs:
+      perfil:
+        description: Perfil de execução
+        type: choice
+        options: [smoke, carga, estresse]
+        default: carga
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  JMETER_VERSION: '5.6.3'
+  PERFIL: ${{ inputs.perfil || (github.event_name == 'schedule' && 'carga') || 'smoke' }}
+
+jobs:
+  performance:
+    name: JMeter · ${{ inputs.perfil || (github.event_name == 'schedule' && 'carga') || 'smoke' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Cache do JMeter
+        uses: actions/cache@v4
+        with:
+          path: ~/jmeter
+          key: jmeter-${{ env.JMETER_VERSION }}
+
+      - name: Instalar o JMeter
+        run: |
+          if [ ! -x "$HOME/jmeter/bin/jmeter" ]; then
+            curl -sSfL "https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-${JMETER_VERSION}.tgz" | tar -xz -C "$HOME"
+            mv "$HOME/apache-jmeter-${JMETER_VERSION}" "$HOME/jmeter"
+          fi
+          echo "JMETER_HOME=$HOME/jmeter" >> "$GITHUB_ENV"
+          "$HOME/jmeter/bin/jmeter" --version | tail -n 3
+
+      - name: Subir o ServeRest local (nunca testar carga no ambiente público)
+        run: |
+          npx --yes serverest@latest -p 3000 > serverest.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3000/produtos > /dev/null; then echo "ServeRest pronto"; exit 0; fi
+            sleep 2
+          done
+          cat serverest.log; exit 1
+
+      - name: Executar e aplicar o quality gate
+        run: bash scripts/executar.sh "$PERFIL"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relatorio-${{ env.PERFIL }}
+          path: |
+            relatorio
+            resultados
+
+  publicar:
+    name: Relatório HTML (GitHub Pages)
+    needs: performance
+    if: always() && needs.performance.result != 'cancelled' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: relatorio-*
+          merge-multiple: true
+          path: site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/relatorio
+      - id: deploy
+        uses: actions/deploy-pages@v4
