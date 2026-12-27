@@ -61,7 +61,7 @@ npx serverest -p 3000                 # em outro terminal: API local
 bash scripts/executar.sh smoke         # ou carga | estresse
 ```
 
-O relatório HTML fica em `relatorio/index.html`. Para apontar para outro ambiente: `HOST=meu-ambiente PORTA=443 bash scripts/executar.sh carga`.
+O relatório HTML fica em `relatorio/index.html`. Para apontar para outro ambiente: `HOST=meu-ambiente PORTA=443 PROTOCOLO=https bash scripts/executar.sh carga`.
 
 Para abrir o plano no JMeter: `jmeter -t testes/serverest.jmx`.
 
