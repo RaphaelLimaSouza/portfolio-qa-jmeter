@@ -1,0 +1,75 @@
+# Pipeline de performance no Azure DevOps · JMeter
+# Pull request: smoke. Agendado (segunda, 06:00 BRT): carga. Manual: escolha o perfil.
+trigger:
+  branches:
+    include: [main]
+
+pr:
+  branches:
+    include: [main]
+
+schedules:
+  - cron: '0 9 * * 1'
+    displayName: Carga semanal
+    branches:
+      include: [main]
+    always: true
+
+parameters:
+  - name: perfil
+    displayName: Perfil de execução
+    type: string
+    default: smoke
+    values: [smoke, carga, estresse]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  JMETER_VERSION: '5.6.3'
+
+steps:
+  - script: |
+      PERFIL="${{ parameters.perfil }}"
+      [ "$(Build.Reason)" = "Schedule" ] && PERFIL="carga"
+      echo "##vso[task.setvariable variable=PERFIL]$PERFIL"
+      echo "Perfil: $PERFIL"
+    displayName: Definir o perfil
+
+  - task: NodeTool@0
+    inputs:
+      versionSpec: '22.x'
+    displayName: Node 22
+
+  - task: Cache@2
+    inputs:
+      key: 'jmeter | "$(JMETER_VERSION)"'
+      path: $(Pipeline.Workspace)/jmeter
+    displayName: Cache do JMeter
+
+  - script: |
+      if [ ! -x "$(Pipeline.Workspace)/jmeter/bin/jmeter" ]; then
+        curl -sSfL "https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-$(JMETER_VERSION).tgz" | tar -xz -C "$(Pipeline.Workspace)"
+        mv "$(Pipeline.Workspace)/apache-jmeter-$(JMETER_VERSION)" "$(Pipeline.Workspace)/jmeter"
+      fi
+      echo "##vso[task.setvariable variable=JMETER_HOME]$(Pipeline.Workspace)/jmeter"
+    displayName: Instalar o JMeter
+
+  - script: |
+      npx --yes serverest@latest -p 3000 > serverest.log 2>&1 &
+      for i in $(seq 1 30); do
+        curl -sf http://localhost:3000/produtos > /dev/null && echo "ServeRest pronto" && exit 0
+        sleep 2
+      done
+      cat serverest.log; exit 1
+    displayName: Subir o ServeRest local
+
+  - script: bash scripts/executar.sh "$(PERFIL)"
+    displayName: Executar ($(PERFIL)) e aplicar o quality gate
+
+  - task: PublishPipelineArtifact@1
+    condition: succeededOrFailed()
+    inputs:
+      targetPath: relatorio
+      artifact: relatorio-$(PERFIL)-$(System.JobAttempt)
+    displayName: Publicar relatório HTML
