@@ -1,0 +1,5 @@
+{
+  "smoke":    { "erro_max_pct": 0.0, "p95_max_ms": 800 },
+  "carga":    { "erro_max_pct": 1.0, "p95_max_ms": 1500 },
+  "estresse": { "erro_max_pct": 5.0, "p95_max_ms": 3000 }
+}
